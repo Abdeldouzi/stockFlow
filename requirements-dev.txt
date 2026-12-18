@@ -1,0 +1,2 @@
+# Development tools (linter)
+ruff==0.17.1

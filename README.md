@@ -16,6 +16,7 @@ The project is intentionally simple: products are kept **in memory**, there is n
 8. [Commit messages](#8-commit-messages)
 9. [Project structure](#9-project-structure)
 10. [Limits of the in-memory storage](#10-limits-of-the-in-memory-storage)
+11. [Docker delivery](#11-docker-delivery)
 
 ## 1. Prerequisites
 
@@ -238,6 +239,11 @@ stockFlow/
 ├── tests/
 │   ├── __init__.py
 │   └── test_api.py          automated tests
+├── .github/workflows/       CI (lint, tests, Docker build)
+├── Dockerfile               application image
+├── .dockerignore
+├── compose.stable.yaml      delivery config for stockflow:1.0.0
+├── compose.1.1.0.yaml       delivery config for stockflow:1.1.0
 ├── requirements.txt         pinned dependencies
 ├── pytest.ini               pytest configuration
 ├── .gitignore               files ignored by Git
@@ -251,3 +257,63 @@ The routes never access the data directly: they only use the methods of the stor
 
 - **Data disappears on restart.** All the products are lost when the server stops, and ids start again from 1.
 - **One server process only.** Each process has its own memory. Do not use Uvicorn's `--workers` option: each process would have its own product list and the responses would be inconsistent.
+
+## 11. Docker delivery
+
+Two delivery configs are kept side by side so you can roll back to the stable image:
+
+| File | Image | `APP_VERSION` |
+|------|-------|---------------|
+| `compose.stable.yaml` | `stockflow:1.0.0` | `1.0.0` |
+| `compose.1.1.0.yaml` | `stockflow:1.1.0` | `1.1.0` |
+
+Both expose the API on <http://127.0.0.1:8080>. Only one Compose stack can use that port at a time.
+
+### Deliver StockFlow 1.1.0
+
+Run these commands from the project root, on an up-to-date `main` after CI is green.
+
+1. Stop the previous version if it is running:
+
+```bash
+docker compose -f compose.stable.yaml down
+```
+
+2. Build the new image from the current sources:
+
+```bash
+docker build -t stockflow:1.1.0 .
+```
+
+3. Start the 1.1.0 stack:
+
+```bash
+docker compose -f compose.1.1.0.yaml up -d
+docker compose -f compose.1.1.0.yaml ps
+```
+
+4. Check the API (macOS / Linux examples; on Windows PowerShell use `Invoke-RestMethod`):
+
+```bash
+curl http://127.0.0.1:8080/health
+# {"status":"ok"}
+
+curl http://127.0.0.1:8080/version
+# {"name":"StockFlow","version":"1.1.0"}
+
+curl -X POST http://127.0.0.1:8080/products \
+  -H "Content-Type: application/json" \
+  -d '{"name": "MacBook Pro", "quantity": 10}'
+
+curl -X POST http://127.0.0.1:8080/products/1/withdraw \
+  -H "Content-Type: application/json" \
+  -d '{"quantity": 3}'
+# quantity should become 7
+```
+
+Keep both images (`stockflow:1.0.0` and `stockflow:1.1.0`) and both Compose files. To go back to the stable release:
+
+```bash
+docker compose -f compose.1.1.0.yaml down
+docker compose -f compose.stable.yaml up -d
+```
